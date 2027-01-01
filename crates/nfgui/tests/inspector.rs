@@ -1385,8 +1385,8 @@ fn an_entry_and_a_click_in_one_frame_both_apply() {
     assert!(text.contains("default=3.0") && !text.contains("param number"));
 }
 
-/// The reason of a refusal moves the widgets under it between the press and the
-/// release of the button. The click stays with the button that was pressed.
+/// A press on a button ends the entry of a field, and the refusal moves no widget. The click
+/// stays with the button that was pressed.
 #[test]
 fn a_press_on_a_button_never_reaches_another() {
     for (button, order) in [
@@ -1404,7 +1404,7 @@ fn a_press_on_a_button_never_reaches_another() {
         editor.pointer(position);
         editor.button(position, true, Modifiers::NONE);
         editor.steps(3);
-        assert_ne!(editor.center(button), position);
+        assert_eq!(editor.center(button), position);
         editor.button(position, false, Modifiers::NONE);
         editor.settle();
         assert!(editor.has_part("Not applied: Set default of level"));

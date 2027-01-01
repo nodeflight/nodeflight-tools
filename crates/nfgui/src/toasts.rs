@@ -19,7 +19,7 @@
 use std::borrow::Cow;
 use std::time::Duration;
 
-use eframe::egui::{Align2, Area, Context, Frame, Id, LayerId, Order, RichText, Ui, vec2};
+use eframe::egui::{Align2, Area, Context, Frame, Id, LayerId, Order, Rect, RichText, Ui, vec2};
 use egui_phosphor::regular as icon;
 use nf_app::{LeftWire, LostStage, ScenarioState, SlotChange, StepId, UnsetValue};
 use nf_core::digest::Digest;
@@ -28,6 +28,7 @@ use nf_diagram::{Copied, Edit, Pasted};
 
 use crate::bars::counted;
 use crate::renames::Renamed;
+use crate::space::{Covers, Space};
 
 /// Seconds for which a result stays.
 const LIFETIME: f64 = 4.0;
@@ -272,6 +273,12 @@ impl Toasts {
         self.0.drain(..excess);
     }
 
+    /// Returns the place of the messages in the last frame, if there are any.
+    pub fn place(&self, ctx: &Context) -> Option<Rect> {
+        let is_shown = !self.0.is_empty();
+        is_shown.then(|| ctx.memory(|memory| memory.area_rect(layer().id)))?
+    }
+
     /// Takes the expired messages away. Returns the seconds until the next one
     /// expires.
     fn expire(&mut self, now: f64) -> Option<f64> {
@@ -286,8 +293,9 @@ impl Toasts {
         self.0.iter().filter_map(left).reduce(f64::min)
     }
 
-    /// Shows the messages above everything else, also above a dialog.
-    pub fn show(&mut self, ctx: &Context, now: f64) {
+    /// Shows the messages above everything else, at the place of [`Space::bottom`]. Called after
+    /// all that they keep clear of. They wait while a dialog leaves no place.
+    pub fn show(&mut self, ctx: &Context, now: f64, space: &Space) {
         if let Some(next) = self.expire(now) {
             ctx.request_repaint_after(Duration::from_secs_f64(next));
         }
@@ -296,7 +304,14 @@ impl Toasts {
         }
         let mut dismissed = None;
         let area = Area::new(layer().id).order(layer().order);
-        let area = area.anchor(Align2::CENTER_BOTTOM, vec2(0.0, -40.0));
+        let size = ctx.memory(|memory| memory.area_rect(layer().id));
+        let size = size.map_or(vec2(WIDTH, 0.0), |last| last.size());
+        let Some(place) = space.bottom(size, ctx.content_rect(), &Covers::of(ctx)) else {
+            return;
+        };
+        let area = area
+            .pivot(Align2::CENTER_BOTTOM)
+            .fixed_pos(place.center_bottom());
         area.show(ctx, |ui| {
             for (index, toast) in self.0.iter().enumerate() {
                 if show(ui, toast) {

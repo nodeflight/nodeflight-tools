@@ -33,7 +33,7 @@ use super::shown::{self, Mark};
 use super::{Area, Change, End, Field, Focus, Goal, Held, Inspector, Key, Owner, Sight, Sought};
 use crate::bars::keyed;
 use crate::device::Write;
-use crate::reason::Reason;
+use crate::space::inside;
 
 /// Width of the names beside the fields.
 const CAPTION: f32 = 92.0;
@@ -118,19 +118,6 @@ impl Form<'_> {
         shape: Shape,
         hints: Hints<'_>,
     ) {
-        self.text_alone(ui, name, target, shape, hints);
-        self.refusal(ui, name);
-    }
-
-    /// Shows a field as [`text`](Self::text) does, without the reason of a refusal.
-    pub(super) fn text_alone(
-        &mut self,
-        ui: &mut Ui,
-        name: &str,
-        target: Target,
-        shape: Shape,
-        hints: Hints<'_>,
-    ) {
         let goal = Goal::Project(target);
         self.text_if(ui, name, goal, shape, hints, self.is_editable);
     }
@@ -159,14 +146,18 @@ impl Form<'_> {
         is_editable: bool,
     ) {
         let key = self.key(name);
+        let mut place = Rect::NOTHING;
         let mark = row(ui, &hints, is_editable, |ui| {
             let present = goal.present(self.picture);
-            if is_editable {
+            let response = if is_editable {
                 self.field(ui, &key, goal, present, shape)
             } else {
                 fixed(ui, name, &present)
-            }
+            };
+            place = response.rect;
+            response
         });
+        self.refusal(ui, &key, place);
         self.marked(ui, &hints, mark);
     }
 
@@ -302,20 +293,6 @@ impl Form<'_> {
         options: impl FnOnce(&Picture) -> Vec<(String, T)>,
         edit: impl FnOnce(&Picture, T) -> Outcome,
     ) {
-        self.choice_alone(ui, name, present, hints, options, edit);
-        self.refusal(ui, name);
-    }
-
-    /// Shows a list as [`choice`](Self::choice) does, without the reason of a refusal.
-    pub(super) fn choice_alone<T>(
-        &mut self,
-        ui: &mut Ui,
-        name: &str,
-        present: &str,
-        hints: Hints<'_>,
-        options: impl FnOnce(&Picture) -> Vec<(String, T)>,
-        edit: impl FnOnce(&Picture, T) -> Outcome,
-    ) {
         let entries = |picture: &Picture| {
             let entry = |(text, value)| Entry {
                 text,
@@ -324,25 +301,12 @@ impl Form<'_> {
             };
             options(picture).into_iter().map(entry).collect()
         };
-        self.list_alone(ui, name, present, hints, entries, edit);
+        self.list(ui, name, present, hints, entries, edit);
     }
 
     /// Shows a list as [`choice`](Self::choice) does, whose entries can be unavailable. A
     /// long one has a field that filters it.
     pub(super) fn list<T>(
-        &mut self,
-        ui: &mut Ui,
-        name: &str,
-        present: &str,
-        hints: Hints<'_>,
-        options: impl FnOnce(&Picture) -> Vec<Entry<T>>,
-        edit: impl FnOnce(&Picture, T) -> Outcome,
-    ) {
-        self.list_alone(ui, name, present, hints, options, edit);
-        self.refusal(ui, name);
-    }
-
-    fn list_alone<T>(
         &mut self,
         ui: &mut Ui,
         name: &str,
@@ -392,9 +356,12 @@ impl Form<'_> {
             list: None,
             chosen: None,
         };
+        let mut place = Rect::NOTHING;
         let mark = row(ui, &hints, is_editable, |ui| {
             if !is_editable {
-                return fixed(ui, name, present);
+                let response = fixed(ui, name, present);
+                place = response.rect;
+                return response;
             }
             // The filter has a text, empty at first, while its list is open.
             let is_filtered = ui.data(|data| data.get_temp::<String>(filter).is_some());
@@ -434,14 +401,16 @@ impl Form<'_> {
                     self.release(&key);
                 }
             }
+            place = shown.response.rect;
             shown.response
         });
+        self.refusal(ui, &key, place);
         self.marked(ui, &hints, mark);
         choice
     }
 
     /// Shows a button. `edit` makes the edit in the picture that the button was
-    /// pressed in. [`refusal`](Self::refusal) shows a refusal.
+    /// pressed in.
     pub(super) fn button(
         &mut self,
         ui: &mut Ui,
@@ -456,6 +425,7 @@ impl Form<'_> {
         let response = keyed(ui, &key, |ui| ui.add_enabled(is_enabled, button));
         let response = response.on_hover_text(name);
         response.widget_info(|| WidgetInfo::labeled(Role::Button, is_enabled, name));
+        self.refusal(ui, &key, response.rect);
         self.press(key, &response, edit);
         response
     }
@@ -476,8 +446,8 @@ impl Form<'_> {
     fn press_mark(&mut self, ui: &mut Ui, mark: &Mark, response: &Response) {
         let label = mark.label();
         let key = self.key(&label);
+        self.refusal(ui, &key, response.rect);
         self.press(key, response, |picture| mark.toggled(picture));
-        self.refusal(ui, &label);
     }
 
     /// Makes the edit of a button when it is clicked.
@@ -539,29 +509,27 @@ impl Form<'_> {
         }
     }
 
-    /// Shows why the change of a button was refused.
-    pub(super) fn refusal(&mut self, ui: &mut Ui, name: &str) {
-        let Some((reason, _)) = self.reason(name) else {
+    /// Marks the widget with a key when its change was refused. The window shows the reason at
+    /// its place, see [`Inspector::notice`].
+    fn refusal(&mut self, ui: &Ui, key: &Key, place: Rect) {
+        let Field::Refused { refusal, sight, .. } = &mut self.inspector.field else {
             return;
         };
-        if let Some(site) = reason.show(ui) {
-            self.inspector.wanted = Some(site);
-            // The user has read the reason, so no message repeats it.
-            self.inspector.field = Field::None;
+        if refusal.key != *key || ui.is_sizing_pass() {
+            return;
         }
-    }
-
-    /// Returns the reason why the change of a widget was refused, for a text in this
-    /// frame, and whether it is the first one.
-    pub(super) fn reason(&mut self, name: &str) -> Option<(&Reason, bool)> {
-        let key = self.key(name);
-        match &mut self.inspector.field {
-            Field::Refused { refusal, sight, .. } if refusal.key == key => {
-                let is_first = std::mem::replace(sight, Sight::Now) == Sight::Unseen;
-                Some((&refusal.reason, is_first))
-            }
-            _ => None,
+        if *sight == Sight::Unseen {
+            ui.scroll_to_rect(place, None);
         }
+        let clip = ui.clip_rect();
+        *sight = Sight::Now(Rect::from_min_max(
+            inside(clip, place.min),
+            inside(clip, place.max),
+        ));
+        let stroke = Stroke::new(1.5, ui.visuals().error_fg_color);
+        let place = place.expand(1.0);
+        ui.painter()
+            .rect_stroke(place, 2.0, stroke, StrokeKind::Outside);
     }
 
     /// Scrolls to the place of the next widget when the window seeks it.

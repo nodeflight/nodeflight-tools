@@ -177,7 +177,6 @@ pub(super) fn unknown(form: &mut Form<'_>, ui: &mut Ui, block: &Block) {
         form.button(ui, "Remove unknown name", &button, true, |picture| {
             mark.toggled(picture)
         });
-        form.refusal(ui, &button);
     }
 }
 

@@ -231,44 +231,14 @@ impl VariablePanel {
             });
             return;
         }
-        // The reason of a refusal has a line of its own below the row.
-        let refused = form.inspector.refused_in(&Area::Variables);
-        let refused = refused.and_then(|widget| {
-            let mut starts = [FIELD, USE_DEFAULT, REMOVE, DEVICE_FIELD].into_iter();
-            let name = starts.find_map(|start| widget.strip_prefix(start))?;
-            let is_own = |index: &usize| {
-                let own = list.row(*index).map(Variable::name);
-                own.is_some_and(|own| own.as_str() == name)
-            };
-            Some(((0..list.rows.len()).find(is_own)?, widget.to_owned()))
-        });
-        let count = list.rows.len() + usize::from(refused.is_some());
         let area = ScrollArea::vertical().id_salt("rows").auto_shrink(false);
-        area.show_rows(ui, HEIGHT, count, |ui, range| {
+        area.show_rows(ui, HEIGHT, list.rows.len(), |ui, range| {
             revealing(ui, |ui| {
                 for index in range {
                     let rect = line(ui);
-                    let index = match &refused {
-                        Some((row, widget)) if index == row + 1 => {
-                            reason(ui, rect, form, widget);
-                            if widget.starts_with(DEVICE_FIELD) {
-                                cover(form, ui, rect);
-                            }
-                            continue;
-                        }
-                        Some((row, _)) if index > *row => index - 1,
-                        _ => index,
-                    };
                     let Some(variable) = list.row(index) else {
                         continue;
                     };
-                    if let Some((row, widget)) = &refused
-                        && *row == index
-                        && let Some((_, true)) = form.reason(widget)
-                    {
-                        let below = rect.with_max_y(rect.bottom() + HEIGHT);
-                        ui.scroll_to_rect(below, None);
-                    }
                     // The place of a row changes with the order, its identity does not.
                     let id = ui.scope_id().with(variable.name().as_str());
                     let builder = UiBuilder::new().max_rect(rect).scope_id(id);
@@ -508,17 +478,4 @@ fn info(ui: &mut Ui, place: Rect, name: &str, facts: &[&str], help: &str) {
     let label = format!("{name}: {}", facts.join(", "));
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &label));
     response.on_hover_text(format!("{name}\n{}\n{help}", facts.join("\n")).trim_end());
-}
-
-/// Shows why the change of a widget in the row above was refused.
-fn reason(ui: &mut Ui, place: Rect, form: &mut Form<'_>, widget: &str) {
-    if let Some((reason, _)) = form.reason(widget) {
-        let reason = &reason.to_string();
-        let color = ui.visuals().error_fg_color;
-        // The row has one line. The pointer shows the reason as it is.
-        text(ui, place, &reason.replace('\n', ", "), color);
-        let response = ui.interact(place, ui.scope_id().with("reason"), Sense::hover());
-        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, reason));
-        response.on_hover_text(reason);
-    }
 }

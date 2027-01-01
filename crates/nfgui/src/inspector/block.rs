@@ -170,7 +170,6 @@ fn arguments(form: &mut Form<'_>, ui: &mut Ui, block: &Block, interface: &Interf
             form.button(ui, "Remove unknown argument", &button, true, |picture| {
                 entry::set_argument(picture, block.name(), name, None)
             });
-            form.refusal(ui, &button);
         }
     }
 }

@@ -17,7 +17,8 @@
 //! Contents of the panels and of the graph area.
 
 use eframe::egui::{
-    Button, Frame, Id, Label, Margin, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder,
+    Button, Frame, Id, Label, Margin, Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, Ui,
+    UiBuilder, Vec2, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
 use nf_app::{GraphOwner, Snapshot, StorageChanges};
@@ -36,6 +37,7 @@ use crate::pins::{self, PinPanel};
 use crate::plotter::Plotter;
 use crate::problems;
 use crate::simulation::{self, SimulationPanel};
+use crate::space::{Space, inside};
 use crate::stages::{self, StagePanel};
 use crate::tabs::{Tab, Tabs, graph_name};
 
@@ -65,6 +67,8 @@ pub struct Panels<'a> {
     pub describes_value: &'a mut bool,
     pub focus: &'a mut Focus,
     pub requests: &'a mut Vec<Request>,
+    /// Gets the space over the graph.
+    pub space: &'a mut Space,
     /// Answer to the offer of a reload.
     pub answer: &'a mut Option<OfferAnswer>,
 }
@@ -85,6 +89,8 @@ struct Drawn {
     is_outdated: bool,
     /// Reason why the graph has no live values, or what takes them.
     live: Option<String>,
+    /// Legend and buttons of the view.
+    controls: Vec<Rect>,
 }
 
 impl Content for Panels<'_> {
@@ -126,6 +132,7 @@ impl Panels<'_> {
             graph,
             is_outdated,
             live,
+            mut controls,
         } = self.canvas(ui).unwrap_or_default();
         // The messages lie over the graph, which stays in its place when they come and go.
         let mut free = area;
@@ -140,11 +147,75 @@ impl Panels<'_> {
         }
         if let Some(text) = &live {
             let place = note(ui, free, text);
+            controls.push(place);
             if self.device.device.is_private() {
                 self.private.push(place);
             }
         }
+        *self.space = Space::Graph {
+            area: free,
+            taken: controls,
+        };
         graph
+    }
+
+    /// Shows why a change was not taken, over the graph and near the marked field. Called after
+    /// the panels in the same `ui`. `messages` is the place of the other messages.
+    pub fn refusal(&mut self, ui: &mut Ui, messages: Option<Rect>) {
+        /// Largest width of the text.
+        const WIDTH: f32 = 260.0;
+        const MARGIN: Margin = Margin::symmetric(8, 5);
+        const TIP: f32 = 6.0;
+        let Some(notice) = self.inspector.notice() else {
+            return;
+        };
+        let size = notice.reason.size(ui, WIDTH) + MARGIN.sum();
+        let others: Vec<Rect> = messages.into_iter().collect();
+        let window = ui.max_rect();
+        let place = self.space.beside(notice.field, size, window, &others);
+        if notice.is_private {
+            self.private.push(place.expand(TIP));
+        }
+        let visuals = ui.visuals();
+        let stroke = Stroke::new(1.0, visuals.error_fg_color);
+        let frame = Frame::new()
+            .fill(visuals.extreme_bg_color)
+            .stroke(stroke)
+            .corner_radius(3)
+            .inner_margin(MARGIN);
+        // The tip points to the field.
+        let field = notice.field.center();
+        let sides = place.shrink2(Vec2::splat(2.0 * TIP).min(place.size() / 2.0));
+        let Pos2 { x, y } = inside(sides, field);
+        let (base, out) = if field.x > place.right() {
+            (pos2(place.right(), y), vec2(TIP, 0.0))
+        } else if field.x < place.left() {
+            (pos2(place.left(), y), vec2(-TIP, 0.0))
+        } else if field.y > place.bottom() {
+            (pos2(x, place.bottom()), vec2(0.0, TIP))
+        } else {
+            (pos2(x, place.top()), vec2(0.0, -TIP))
+        };
+        let tip = vec![base + out.rot90(), base + out, base - out.rot90()];
+        ui.painter()
+            .add(Shape::convex_polygon(tip, stroke.color, Stroke::NONE));
+        // A click beside the button does not reach the graph below.
+        let builder = UiBuilder::new()
+            .scope_id(ui.scope_id().with("refusal"))
+            .max_rect(place)
+            .sense(Sense::click_and_drag());
+        let shown = ui.scope_builder(builder, |ui| {
+            let shown = frame.show(ui, |ui| {
+                ui.set_min_size(size - MARGIN.sum());
+                notice.reason.show(ui)
+            });
+            shown.inner
+        });
+        if let Some(site) = shown.inner {
+            self.inspector.go_to_holder(site);
+        }
+        // The button of the message belongs to the part that it lies over.
+        self.focus.end_part(ui.ctx(), Part::Graph);
     }
 
     /// Shows the graph of the active tab; `None` when the window has no graph to show.
@@ -189,6 +260,7 @@ impl Panels<'_> {
             graph: tab.canvas().id(),
             is_outdated: access == Access::Outdated,
             live,
+            controls: shown.inner.controls,
         })
     }
 

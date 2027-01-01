@@ -18,7 +18,7 @@
 
 use std::fmt;
 
-use eframe::egui::{Label, RichText, Ui};
+use eframe::egui::{Color32, Label, RichText, TextStyle, Ui, Vec2, vec2};
 use nf_app::Site;
 
 use crate::jump::{description, named};
@@ -38,6 +38,12 @@ impl Reason {
     pub fn show(&self, ui: &mut Ui) -> Option<Site> {
         let text = RichText::new(self.to_string()).color(ui.visuals().error_fg_color);
         ui.add(Label::new(text).wrap());
+        let (site, name) = self.holder()?;
+        ui.small_button(name).clicked().then_some(site)
+    }
+
+    /// Returns the item that has the refused name, with the text of the button for it.
+    fn holder(&self) -> Option<(Site, String)> {
         let Self::Project(error) = self else {
             return None;
         };
@@ -47,7 +53,27 @@ impl Reason {
             Site::Graph { item, .. } => format!("Show {}", named(item)),
             site => description(site),
         };
-        ui.small_button(name).clicked().then_some(site)
+        Some((site, name))
+    }
+
+    /// Returns the size that [`show`](Self::show) takes with texts of at most `width`.
+    pub fn size(&self, ui: &Ui, width: f32) -> Vec2 {
+        let measure = |text: String, style: TextStyle, width: f32| {
+            let font = style.resolve(ui.style());
+            let painter = ui.painter();
+            painter
+                .layout(text, font, Color32::PLACEHOLDER, width)
+                .size()
+        };
+        let text = measure(self.to_string(), TextStyle::Body, width);
+        let Some((_, name)) = self.holder() else {
+            return text.ceil();
+        };
+        let button = measure(name, TextStyle::Body, f32::INFINITY);
+        let spacing = ui.spacing();
+        let across = button.x + 2.0 * spacing.button_padding.x;
+        let down = text.y + spacing.item_spacing.y + button.y;
+        vec2(text.x.max(across), down).ceil()
     }
 }
 

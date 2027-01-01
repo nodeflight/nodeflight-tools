@@ -197,6 +197,8 @@ pub struct Shown {
     pub places: Vec<Rect>,
     /// Whether the description at the pointer has a value.
     pub describes_value: bool,
+    /// Places of the legend and of the buttons for the view.
+    pub controls: Vec<Rect>,
 }
 
 /// Items and wires with a place in the graph.
@@ -273,7 +275,8 @@ impl Canvas {
                 Some(_) => has_focus,
                 None => response.contains_pointer(),
             };
-        paint::legend(ui, response.rect, picture.legend());
+        let legend = paint::legend(ui, response.rect, picture.legend());
+        let controls = legend.into_iter().chain(shown.view_panel).collect();
         let pointer = response
             .hover_pos()
             .map(|pointer| transform.to_canvas(pointer));
@@ -327,6 +330,7 @@ impl Canvas {
             events,
             places,
             describes_value,
+            controls,
         }
     }
 

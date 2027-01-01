@@ -622,12 +622,16 @@ fn symbol(
 }
 
 /// Shows the legend at the bottom left of `canvas`, at the same size at every
-/// zoom. Without entries, or without room for all, there is none.
-pub(crate) fn legend(ui: &mut Ui, canvas: egui::Rect, entries: &[LegendEntry]) {
+/// zoom. Without entries, or without room for all, there is none. Returns its place.
+pub(crate) fn legend(
+    ui: &mut Ui,
+    canvas: egui::Rect,
+    entries: &[LegendEntry],
+) -> Option<egui::Rect> {
     let row = SAMPLE.y + ui.spacing().item_spacing.y;
     let height = entries.len() as f32 * row + 2.0 * LEGEND_PADDING;
     if entries.is_empty() || height + 2.0 * LEGEND_MARGIN > canvas.height() / 2.0 {
-        return;
+        return None;
     }
     let min = canvas.left_bottom() + vec2(LEGEND_MARGIN, -LEGEND_MARGIN - height);
     let size = vec2(canvas.width() / 2.0, height);
@@ -655,6 +659,7 @@ pub(crate) fn legend(ui: &mut Ui, canvas: egui::Rect, entries: &[LegendEntry]) {
     let rect = ui.min_rect().expand(LEGEND_PADDING);
     let shape = egui::epaint::RectShape::new(rect, 3.0, fill, stroke, StrokeKind::Inside);
     ui.painter().set(frame, shape);
+    Some(rect)
 }
 
 fn sample(ui: &Ui, rect: egui::Rect, entry: &LegendEntry) {

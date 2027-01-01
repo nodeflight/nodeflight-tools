@@ -94,17 +94,15 @@ fn value(form: &mut Form<'_>, ui: &mut Ui, own: &str, param: &HierarchicalName, 
         ..Hints::default()
     };
     field(form, ui, &name, param, kind, hints);
-    form.refusal(ui, &name);
     if file.is_some() {
         let name = format!("Remove value of {param}");
         use_default(form, ui, "Use default", &name, param);
-        form.refusal(ui, &name);
     }
     device::show(form, ui, param, kind, &unit);
 }
 
-/// Shows the field for the value of a param of the project, without the reason of a
-/// refusal. `name` is the accessible name.
+/// Shows the field for the value of a param of the project.
+/// `name` is the accessible name.
 pub(super) fn field(
     form: &mut Form<'_>,
     ui: &mut Ui,
@@ -119,7 +117,7 @@ pub(super) fn field(
         _ if !has_files => fact(ui, hints.caption, name, &target.present(form.picture)),
         ParamKind::Bool { .. } => {
             let present = target.present(form.picture);
-            form.choice_alone(
+            form.choice(
                 ui,
                 name,
                 &present,
@@ -133,7 +131,7 @@ pub(super) fn field(
             );
         }
         ParamKind::Float(_) | ParamKind::Int(_) => {
-            form.text_alone(ui, name, target, Shape::Line, hints);
+            form.text(ui, name, target, Shape::Line, hints);
         }
     }
 }

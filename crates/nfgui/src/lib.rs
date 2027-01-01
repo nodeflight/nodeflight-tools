@@ -72,6 +72,7 @@ mod settings;
 mod shortcuts;
 mod sight;
 mod simulation;
+mod space;
 mod stages;
 mod start;
 mod steady;

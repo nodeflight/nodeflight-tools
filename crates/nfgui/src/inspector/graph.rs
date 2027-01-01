@@ -68,7 +68,6 @@ pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui) {
     form.button(ui, name, name, true, move |picture| {
         add_schedule(picture, is_top)
     });
-    form.refusal(ui, name);
 
     list(form, ui, Section::Param, "Params", &names(&graph.params));
     let name = "Add param";
@@ -77,7 +76,6 @@ pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui) {
         let name = free_name("param", |name| graph.params.get(name).is_some());
         add_param(picture, name, ValueType::Float)
     });
-    form.refusal(ui, name);
     // A param cannot take the name of such a value later, which would change its meaning.
     let scopes = form.scopes.clone();
     if !open_values(form.picture, &scopes).is_empty() {
@@ -98,7 +96,6 @@ pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui) {
         no_port(form, ui, name);
     } else {
         form.button(ui, name, name, true, |picture| Ok(picture.add_inport()));
-        form.refusal(ui, name);
     }
 
     list(
@@ -124,7 +121,6 @@ pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui) {
     section(ui, "Notes");
     let name = "Add note";
     form.button(ui, name, name, true, |picture| Ok(picture.add_note(None)));
-    form.refusal(ui, name);
     if is_top {
         let computed = form.computed.map(|computed| &computed.recorders[..]);
         recorders(ui, computed.unwrap_or_default());
@@ -252,9 +248,6 @@ fn list(form: &mut Form<'_>, ui: &mut Ui, kind: Section, title: &str, names: &[&
                 });
             });
         });
-        for verb in ["Move up", "Move down", "Remove"] {
-            form.refusal(ui, &format!("{verb} {word} {name}"));
-        }
         if is_open {
             ui.indent((word, name), |ui| fields(form, ui, kind, name));
         }

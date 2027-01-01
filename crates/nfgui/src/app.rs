@@ -77,6 +77,7 @@ use crate::raise::{self, Move, Raise, WindowState};
 use crate::reason::Reason;
 use crate::sight;
 use crate::simulation::SimulationPanel;
+use crate::space::Space;
 use crate::stages::{self, NewStage, Removal, RenamedStage, StageAct, StagePanel};
 use crate::start::{Destination, Start};
 use crate::tabs::{Tab, TabId, Tabs};
@@ -2719,6 +2720,8 @@ impl eframe::App for App {
             );
         });
         self.focus.end_part(&ctx, Part::Bar);
+        let mut space = Space::default();
+        let messages = self.toasts.place(&ctx);
         let mut panels = Panels {
             document: self.document.as_mut(),
             tabs: &mut self.tabs,
@@ -2736,11 +2739,13 @@ impl eframe::App for App {
             describes_value: &mut self.describes_value,
             focus: &mut self.focus,
             requests: &mut requests,
+            space: &mut space,
             answer: &mut answer,
         };
         let background = Frame::new().fill(ui.visuals().panel_fill);
         CentralPanel::default().frame(background).show(ui, |ui| {
             self.dock.show(ui, &mut panels);
+            panels.refusal(ui, messages);
             if let Some(scope) = self.guards.against_click()
                 && self.dock.shield(ui)
             {
@@ -2844,7 +2849,7 @@ impl eframe::App for App {
             self.keep_panels();
         }
         self.write_backup(&ctx, now);
-        self.toasts.show(&ctx, now);
+        self.toasts.show(&ctx, now, &space);
         self.take_shots(&ctx, now);
         let title = bars::title(self.document.as_ref(), crate::TITLE);
         if self.title != title {

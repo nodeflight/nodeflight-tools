@@ -44,7 +44,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
-use eframe::egui::{Id, ScrollArea, Ui};
+use eframe::egui::{Id, Rect, ScrollArea, Ui};
 use nf_app::command::Command;
 use nf_app::{Site, Version};
 use nf_core::compile::Computed;
@@ -195,12 +195,22 @@ enum End {
 }
 
 /// Whether the user can have read a refusal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Sight {
     Unseen,
     /// Drawn in an earlier frame, but not yet in this one.
     Earlier,
-    Now,
+    /// Drawn in this frame, with the place of the widget, or the nearest one in view.
+    Now(Rect),
+}
+
+/// Refusal whose field is on the window.
+pub struct Notice<'a> {
+    pub reason: &'a Reason,
+    /// Place of the field.
+    pub field: Rect,
+    /// The reason can have values of the device, which AI clients do not see.
+    pub is_private: bool,
 }
 
 /// Value that a text field shows and changes.
@@ -477,7 +487,7 @@ impl Inspector {
                 }
             }
             Field::Refused {
-                sight: sight @ Sight::Now,
+                sight: sight @ Sight::Now(_),
                 ..
             } => {
                 *sight = Sight::Earlier;
@@ -541,12 +551,28 @@ impl Inspector {
         self.sought = Some(Sought::Binding(param.to_owned()));
     }
 
-    /// Returns the name of the widget of an area whose change was refused.
-    fn refused_in(&self, area: &Area) -> Option<&str> {
+    /// Returns why the last change was not taken, when its field was drawn in this frame. The
+    /// window shows it over the graph.
+    pub fn notice(&self) -> Option<Notice<'_>> {
         match &self.field {
-            Field::Refused { refusal, .. } if refusal.key.area == *area => Some(&refusal.key.name),
+            Field::Refused {
+                refusal,
+                sight: Sight::Now(field),
+                ..
+            } => Some(Notice {
+                reason: &refusal.reason,
+                field: *field,
+                is_private: refusal.owner == Owner::Device,
+            }),
             _ => None,
         }
+    }
+
+    /// Goes to the item that has the refused name. The user has read the reason, so no message
+    /// repeats it.
+    pub fn go_to_holder(&mut self, site: Site) {
+        self.wanted = Some(site);
+        self.field = Field::None;
     }
 
     /// Commits the text that the user is typing, before an action on the project. A text for

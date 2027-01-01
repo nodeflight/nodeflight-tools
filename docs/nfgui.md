@@ -717,8 +717,8 @@ while the files have errors, the values are read-only.
   by the name of the block. Names have the order of their numbers, `p2` before `p10`. Values
   and defaults have the order of the shown numbers, whatever their units.
 - Rows that are equal in the column keep the order of the graph.
-- The reason of a refused entry has a line below the row. The pointer over a row shows its
-  texts as a whole.
+- The [reason of a refused entry](#changes-of-a-field) is over the graph, so the rows keep
+  their places. The pointer over a row shows its texts as a whole.
 - An entry belongs to its param when the order changes. When the row leaves the view, by a
   scroll or a change of the project, the text is applied to that param, or a message tells why
   not.
@@ -951,9 +951,17 @@ An entry belongs to the files as they were at its first change, a list to those 
 opening, and a button to those at the press. When one of these files has changed since,
 or the item is gone, the change is refused. It never goes to another item.
 
-A refused text stays in its field with the reason below it. After `Enter`, the field
-keeps the focus, so the next key changes the text. The next change of the text
-applies to the present files. A message names a refused change whose field is gone.
+A refused text stays in its field, which has a red border. A box over the graph, as near to
+the field as possible, has the reason. It covers the legend, the buttons of the view and
+other messages only when the graph has no other place. Without room over the graph, it is
+beside the field. No widget moves for it, and it goes away with the border: at the next
+change of the text, or with `Escape`. After `Enter`, the field keeps the focus, so the next
+key changes the text. The next change of the text applies to the present files.
+
+A message names a refused change whose field is gone. Messages are at the bottom of the
+graph, above the legend and the buttons of the view, or at the bottom of a window whose graph
+has no room. A message never covers a dialog, a menu or an open list: it moves beside it, or
+waits until it closes when the window has no room.
 
 The fields of a library graph and of a project with errors in its files are read-only.
 

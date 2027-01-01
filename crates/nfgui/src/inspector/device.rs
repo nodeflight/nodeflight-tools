@@ -248,7 +248,6 @@ pub(super) fn show(
             ..Hints::default()
         };
         field(form, ui, &name, param, kind, hints);
-        form.refusal(ui, &name);
         if let Some(row) = row {
             ui.horizontal_wrapped(|ui| {
                 let names = [
@@ -291,7 +290,7 @@ pub(super) fn cover(form: &mut Form<'_>, ui: &Ui, place: Rect) {
     }
 }
 
-/// Shows the field for the value of a param on the device, without the reason of a refusal.
+/// Shows the field for the value of a param on the device.
 pub(super) fn field(
     form: &mut Form<'_>,
     ui: &mut Ui,

@@ -639,74 +639,49 @@ fn with_neighbours(name: &str) -> (Place, Bench, Editor) {
     (place, bench, editor)
 }
 
-/// Clicks where a button of `lp/gain` was before the line of a reason has moved the rows. The
-/// same button of `gen/offset` is there now, and has no effect.
+/// Checks that a refusal leaves the buttons of the rows at their places, without a hold.
 #[track_caller]
-fn click_after_line(bench: &Bench, editor: &mut Editor, aim: Pos2, present: &str) {
-    let names = ["gen/offset", "lp/gain"].map(|name| format!("Variable {name}"));
-    let before = names.each_ref().map(|name| editor.value(name));
-    let writes = executed(bench, SET);
-    let rect = editor.harness.get_by_label(present).rect();
-    assert!(rect.contains(aim), "{present} is at {rect:?}, not {aim:?}");
-    for name in [present, REVERT_GAIN, KEEP_GAIN, "Use default of lp/gain"] {
-        assert!(!editor.is_enabled(name), "{name}");
+fn keeps_buttons(editor: &Editor, before: &[(&str, Pos2)]) {
+    for (name, place) in before {
+        assert_eq!(editor.center(name), *place, "{name}");
+        assert!(editor.is_enabled(name), "{name}");
     }
-    editor.pointer(aim);
-    editor.button(aim, true, Modifiers::NONE);
-    editor.button(aim, false, Modifiers::NONE);
-    bench.pass(Duration::from_secs(1));
-    editor.wait(0.6);
-    assert!(editor.is_enabled(present), "the hold has ended");
-    editor.settle();
-    assert_eq!(executed(bench, SET), writes);
-    assert_eq!(names.each_ref().map(|name| editor.value(name)), before);
 }
 
-/// The line is as high as a row.
-#[test]
-fn the_line_of_a_reason_holds_the_buttons_of_the_rows() {
-    let (_place, bench, mut editor) = with_neighbours("gui_params_line");
-    for (aimed, present) in [
-        (REVERT_GAIN, "Revert variable gen/offset on device"),
-        (KEEP_GAIN, "Keep variable gen/offset in project"),
-        ("Use default of lp/gain", "Use default of gen/offset"),
-    ] {
-        let aim = editor.center(aimed);
-        editor.type_into("Device variable gen/amp", "abc");
-        editor.harness.key_press(Key::Enter);
-        editor.steps(1);
-        click_after_line(&bench, &mut editor, aim, present);
+fn buttons(editor: &Editor) -> [(&'static str, Pos2); 3] {
+    [REVERT_GAIN, KEEP_GAIN, "Use default of lp/gain"].map(|name| (name, editor.center(name)))
+}
 
-        // The rows move back when the line goes.
-        editor.click("Device variable gen/amp");
-        editor.harness.key_press(Key::Escape);
-        editor.steps(1);
-        assert_eq!(editor.center(aimed), aim);
-        assert!(!editor.is_enabled(aimed));
-        editor.wait(0.6);
-        assert!(editor.is_enabled(aimed));
-    }
+#[test]
+fn the_reason_of_a_refusal_moves_no_row() {
+    let (_place, _bench, mut editor) = with_neighbours("gui_params_line");
+    let before = buttons(&editor);
+    editor.type_into("Device variable gen/amp", "abc");
+    editor.harness.key_press(Key::Enter);
+    editor.steps(2);
+    assert!(editor.has_part("error]: "), "{}", editor.texts());
+    keeps_buttons(&editor, &before);
+
+    editor.click("Device variable gen/amp");
+    editor.harness.key_press(Key::Escape);
+    editor.steps(2);
+    assert!(!editor.has_part("error]: "), "{}", editor.texts());
+    keeps_buttons(&editor, &before);
 }
 
 /// The answer of the device comes after the user has gone on.
 #[test]
-fn a_late_refusal_by_the_device_holds_the_buttons_of_the_rows() {
+fn a_late_refusal_by_the_device_moves_no_row() {
     let (_place, bench, mut editor) = with_neighbours("gui_params_line_late");
-    let aim = editor.center(REVERT_GAIN);
+    let before = buttons(&editor);
     let simulator = bench.device().simulator();
     simulator.inject(Fault::Fail(1), Trigger::on(SET.0, SET.1));
     editor.type_into("Device variable gen/amp", "2");
     editor.key(Modifiers::NONE, Key::Enter);
     editor.wait(1.0);
-    assert_eq!(editor.center(REVERT_GAIN), aim);
-    assert!(editor.is_enabled(REVERT_GAIN));
-    bench.pass_until(&mut editor, |editor| editor.center(REVERT_GAIN) != aim);
-    click_after_line(
-        &bench,
-        &mut editor,
-        aim,
-        "Revert variable gen/offset on device",
-    );
+    keeps_buttons(&editor, &before);
+    bench.pass_until(&mut editor, |editor| editor.has_part("error]: "));
+    keeps_buttons(&editor, &before);
     assert_eq!(on_device(&bench, "gen/offset"), "1.0");
 }
 

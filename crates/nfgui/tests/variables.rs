@@ -21,7 +21,9 @@ mod support;
 use std::fmt::Write;
 
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, vec2};
+use eframe::egui::{
+    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, Rect, TouchPhase, vec2,
+};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nf_core::model::SourceFile;
 use nfgui::{PanelKind, ViewCommand};
@@ -82,6 +84,16 @@ fn open(place: &Place) -> Editor {
     editor.steps(3);
     editor.click("Variables");
     editor
+}
+
+/// Returns the place of a widget on the window.
+fn rect(editor: &Editor, name: &str) -> Rect {
+    editor.harness.get_by_label(name).rect()
+}
+
+/// Returns the place of the open graph.
+fn graph(editor: &Editor) -> Rect {
+    editor.harness.get_by_role(Role::Canvas).rect()
 }
 
 /// Runs one action of the user and returns the lines that it changes in the variables
@@ -194,14 +206,15 @@ fn a_refused_entry_stays_with_the_reason() {
     let place = Place::with(&files(""));
     let mut editor = open(&place);
     let reason = "[range error]: Invalid value 2000 Hz of hertz, range 1 to 1000 Hz";
+    let next = editor.center("Variable level");
     editor.type_into("Variable hertz", "2000");
     editor.key(Modifiers::NONE, Key::Enter);
     editor.settle();
     assert!(editor.has(reason) && !editor.is_enabled("Undo"));
     assert_eq!(editor.value("Variable hertz"), "2000");
-    // The reason is below its row.
-    let (row, below) = (editor.center("Variable hertz"), editor.center(reason));
-    assert!(below.y > row.y && below.y < editor.center("Variable level").y);
+    // The reason is over the graph, and the rows keep their places.
+    assert!(graph(&editor).contains_rect(rect(&editor, reason)));
+    assert_eq!(editor.center("Variable level"), next);
     // The field has the focus again.
     editor.write("200");
     editor.key(Modifiers::NONE, Key::Enter);
@@ -218,7 +231,87 @@ fn a_refused_entry_stays_with_the_reason() {
     assert_eq!(editor.value("Variable hertz"), "2000");
     // Without the row, a message has the reason.
     editor.type_into("Search variables", "level");
-    assert!(editor.has(&format!("{reason}\nNot applied: Set value of hertz")));
+    let message = format!("{reason}\nNot applied: Set value of hertz");
+    let place = rect(&editor, &message);
+    assert!(graph(&editor).contains_rect(place));
+    for button in ["Fit", "Zoom out", "Zoom in"] {
+        assert!(!rect(&editor, button).intersects(place), "{button}");
+    }
+}
+
+/// A message covers no control of an open dialog, and waits while there is no place beside it.
+#[test]
+fn a_message_keeps_clear_of_a_dialog() {
+    let place = Place::with(&files(""));
+    let message = "[range error]: Invalid value 2000 Hz of hertz, range 1 to 1000 Hz\nNot applied: Set value of hertz";
+    for dialog in ["New graph", "AI client"] {
+        for (size, has_room) in [
+            (vec2(1200.0, 900.0), true),
+            (vec2(1200.0, 420.0), false),
+            (vec2(700.0, 800.0), true),
+            (vec2(480.0, 360.0), false),
+        ] {
+            let mut editor = open(&place);
+            editor.type_into("Variable hertz", "2000");
+            editor.key(Modifiers::NONE, Key::Enter);
+            editor.type_into("Search variables", "level");
+            editor.settle();
+            if dialog == "AI client" {
+                editor.click("Menu");
+            }
+            editor.press(dialog);
+            editor.harness.set_size(size);
+            editor.steps(6);
+            let own = editor.harness.ctx.memory(|memory| {
+                let layer = memory.top_modal_layer().expect("dialog is open");
+                memory.area_rect(layer.id).expect("dialog has a place")
+            });
+            let shown = editor
+                .harness
+                .query_by_label(message)
+                .map(|node| node.rect());
+            if let Some(shown) = shown {
+                assert!(!own.intersects(shown), "{dialog} {size}: {own} {shown}");
+                let window = Rect::from_min_size(Pos2::ZERO, size);
+                assert!(window.contains_rect(shown), "{dialog} {size}: {shown}");
+            }
+            assert!(shown.is_some() || !has_room, "{dialog} {size}: {own}");
+            editor.key(Modifiers::NONE, Key::Escape);
+            editor.steps(6);
+            assert!(editor.has(message), "{dialog} {size}");
+        }
+    }
+}
+
+/// Without room over the graph, the reason is in the window, beside the field. A window without
+/// the row has the message.
+#[test]
+fn a_small_window_shows_the_reason_of_a_refusal() {
+    let place = Place::with(&files(""));
+    for (size, has_field) in [
+        (vec2(1200.0, 300.0), false),
+        (vec2(700.0, 500.0), true),
+        (vec2(360.0, 900.0), true),
+    ] {
+        let mut editor = open(&place);
+        editor.type_into("Variable hertz", "2000");
+        editor.key(Modifiers::NONE, Key::Enter);
+        editor.settle();
+        editor.harness.set_size(size);
+        editor.steps(4);
+        let window = Rect::from_min_size(Pos2::ZERO, size);
+        let shown = editor
+            .harness
+            .get_by_label_contains("[range error]: ")
+            .rect();
+        assert!(window.contains_rect(shown), "{size} {shown}");
+        let field = editor.harness.query_by_label("Variable hertz");
+        assert_eq!(field.is_some(), has_field, "{size}");
+        assert!(
+            field.is_none_or(|field| !field.rect().intersects(shown)),
+            "{size}"
+        );
+    }
 }
 
 /// A press on a header or on the search field ends the entry, whose param then moves.
