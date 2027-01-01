@@ -188,6 +188,10 @@ impl Guards {
             | Request::PlotSimulation
             | Request::ChooseFirmware
             | Request::ChooseFirmwareBuilds
+            // A draft is no part of the project.
+            | Request::BeginDraft(_)
+            | Request::DiscardDraft
+            | Request::ChooseNativeCatalog
             | Request::ChooseTheme(_)
             | Request::RestorePanels => return None,
         };

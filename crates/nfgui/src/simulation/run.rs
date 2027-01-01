@@ -33,10 +33,29 @@ use crate::plotter::MAX_SAMPLES;
 /// What a run is of.
 #[derive(Debug, Clone)]
 pub struct Subject {
+    pub origin: Origin,
     /// Scenario, with its path relative to the directory of the project.
     pub file: SourceFile,
     /// State of the project.
     pub version: Version,
+}
+
+/// Where a scenario comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Origin {
+    File,
+    /// Draft with this title.
+    Draft(String),
+}
+
+impl Subject {
+    /// Returns the name for the user.
+    pub fn name(&self) -> &str {
+        match &self.origin {
+            Origin::File => &self.file.name,
+            Origin::Draft(title) => title,
+        }
+    }
 }
 
 /// Run that has ended.
@@ -88,9 +107,9 @@ impl Run {
     ) -> Self {
         let (sender, result) = channel();
         let stop = Stop::default();
-        let (file, request) = (subject.file.clone(), stop.clone());
+        let (own, request) = (subject.clone(), stop.clone());
         thread::spawn(move || {
-            let results = simulate(&scenarios, directory, file, &program, &start, &request);
+            let results = simulate(&scenarios, directory, own, &program, &start, &request);
             // The window can be closed by now.
             let _ = sender.send(results);
             wake();
@@ -136,14 +155,14 @@ impl Run {
 fn simulate(
     scenarios: &ProjectScenarios,
     directory: PathBuf,
-    file: SourceFile,
+    subject: Subject,
     program: &Path,
     start: &FirmwareStart,
     stop: &Stop,
 ) -> Result<(Results, Curves), SimulationError> {
-    let name = file.name.clone();
-    let scenario = directory.join(&name);
-    let loaded = scenarios.load(&Directory(directory), file);
+    let name = subject.name().to_owned();
+    let scenario = directory.join(&subject.file.name);
+    let loaded = scenarios.load(&Directory(directory), subject.file);
     let loaded = loaded.map_err(SimulationError::Files)?;
     let simulation = Simulation::new(&loaded)?;
     // The checks of the files do not look at the request.

@@ -73,7 +73,7 @@ pub use deploy::{
     Wanted as DeployWanted,
 };
 pub use job::Kind as JobKind;
-pub use live::{Live, Scene, plotted, plotted_again, plotted_by_name};
+pub use live::{Live, Scene, measure_of, plotted, plotted_again, plotted_by_name, rates};
 pub use log::LogPanel;
 pub use panel::{View, show, status};
 pub use plot::{Arrival, Plotting, Wanted};

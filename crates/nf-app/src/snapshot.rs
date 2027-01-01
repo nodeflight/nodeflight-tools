@@ -135,6 +135,21 @@ pub enum GraphOwner<'a> {
     Library { library: &'a str, name: &'a str },
 }
 
+impl GraphOwner<'_> {
+    /// Returns how a file of the project names the graph; `None` for the top graph, which has
+    /// no name, and for a file whose name is not one of a graph.
+    pub fn reference(&self) -> Option<GraphReference> {
+        match self {
+            Self::Top => None,
+            Self::Project { name } => Name::new(name).map(GraphReference::Own),
+            Self::Library { library, name } => Some(GraphReference::Library {
+                library: Name::new(library)?,
+                graph: Name::new(name)?,
+            }),
+        }
+    }
+}
+
 /// Module or graph that a block can instantiate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part<'a> {
@@ -466,14 +481,11 @@ impl Snapshot {
         });
         let graphs = list(&self.project).into_iter();
         let graphs = graphs.filter_map(|(file, graph)| {
-            let (reference, name) = match file.owner {
-                GraphOwner::Top => return None,
-                GraphOwner::Project { name } => (GraphReference::Own(Name::new(name)?), name),
-                GraphOwner::Library { library, name } => {
-                    let (library, graph) = (Name::new(library)?, Name::new(name)?);
-                    (GraphReference::Library { library, graph }, name)
-                }
+            let (GraphOwner::Project { name } | GraphOwner::Library { name, .. }) = file.owner
+            else {
+                return None;
             };
+            let reference = file.owner.reference()?;
             let params = BTreeMap::new();
             Some(Part {
                 kind: NewBlockKind::Graph { reference, params },

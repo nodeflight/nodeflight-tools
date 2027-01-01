@@ -31,7 +31,7 @@ const HEIGHT: f32 = 320.0;
 
 /// Lines of a list while it is open.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Lines {
+pub(crate) enum Lines {
     /// The number stays.
     Fixed,
     /// A filter changes the number.
@@ -39,10 +39,10 @@ pub(super) enum Lines {
 }
 
 /// Button in a frame.
-pub(super) struct Shown<R> {
-    pub(super) response: Response,
+pub(crate) struct Shown<R> {
+    pub(crate) response: Response,
     /// Result of the contents of the list with its place; `None` while it is closed.
-    pub(super) list: Option<(R, Rect)>,
+    pub(crate) list: Option<(R, Rect)>,
 }
 
 /// Shows a button with the text `present` that opens a list, with the look of a `ComboBox`.
@@ -50,7 +50,7 @@ pub(super) struct Shown<R> {
 /// The scroll area of a `ComboBox` takes the height that the list had in the last frame, so
 /// it does not grow with its lines. This list has the height of its lines at once, and stays
 /// at one side of the button while it is filtered.
-pub(super) fn show<R>(
+pub(crate) fn show<R>(
     ui: &mut Ui,
     key: impl AsIdSalt + Copy,
     present: &str,

@@ -22,9 +22,12 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::Context;
 use nf_app::Snapshot;
-use nf_core::catalog::{self, DisplayUnit, LinkType, Module, Quantity, ValueType};
-use nf_core::compile::{Computed, Signal, Signals};
-use nf_core::model::{self, BlockKind, HierarchicalName, WireReference};
+use nf_core::catalog::{self, DisplayUnit, LinkType, Measure, Module, Quantity, ValueType};
+use nf_core::compile::{Computed, Instance, Signal, Signals};
+use nf_core::model::{
+    self, BlockKind, GraphReference, HierarchicalName, Name, SignalParts, SignalReference,
+    WireReference,
+};
 use nf_device::live::Event;
 use nf_diagram::{ItemId, Picture, WireId, WireValue, WireValues};
 use nfcp::monitor::Source;
@@ -378,6 +381,72 @@ pub fn plotted_by_name(document: &Document, name: &str) -> Option<plot::Signal> 
     let known = read_quantity(project, document, name);
     let known = known.map(|own| project.project().catalog().units.symbol_of(own));
     plotted_again(project, name, &known.unwrap_or_default())
+}
+
+/// Returns the measure of a float that a graph reads, by its name in the graph; `None` while it
+/// is not known. Of several instances of the graph, the first one counts.
+pub fn measure_of(
+    document: &Document,
+    graph: Option<&GraphReference>,
+    name: &SignalReference,
+) -> Option<Measure> {
+    let instance = match graph {
+        None => None,
+        Some(graph) => Some(&first_instance(document, graph)?.name),
+    };
+    let start = match name.parts() {
+        SignalParts::Port(port) => WireReference::Inport(Name::new(port)?),
+        SignalParts::Output { block, output } => WireReference::Output {
+            block: Name::new(block)?,
+            output: Name::new(output)?,
+        },
+    };
+    let source = document.signals()?.get(instance, &start)?.to_string();
+    match plotted_by_name(document, &source)?.values {
+        plot::Values::Float(plot::Unit::AngularVelocity(unit)) => {
+            Some(Measure::AngularVelocity(unit))
+        }
+        plot::Values::Float(plot::Unit::Stored(_)) => {
+            let quantity = read_quantity(document.shown()?, document, &source)?;
+            Some(Measure::Quantity(quantity.clone()))
+        }
+        plot::Values::Int | plot::Values::Bool => None,
+    }
+}
+
+/// Returns the rates of the schedules of a graph in Hz, as far as the project tells them and a
+/// scenario can have them. Of several instances of the graph, the first one counts.
+pub fn rates(document: &Document, graph: Option<&GraphReference>) -> BTreeMap<Name, u32> {
+    let Some(computed) = document.computed() else {
+        return BTreeMap::new();
+    };
+    let whole = |name: &Name, schedule: &Name| {
+        let rate: f64 = computed.rates.get(schedule)?.parse().ok()?;
+        let is_whole = rate.fract() == 0.0 && (1.0..=1e6).contains(&rate);
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        is_whole.then_some((name.clone(), rate as u32))
+    };
+    match graph {
+        None => {
+            let names = computed.rates.keys();
+            names.filter_map(|name| whole(name, name)).collect()
+        }
+        Some(graph) => {
+            let instance = first_instance(document, graph).into_iter();
+            let schedules = instance.flat_map(|own| &own.schedules);
+            schedules
+                .filter_map(|(port, schedule)| whole(port, schedule))
+                .collect()
+        }
+    }
+}
+
+fn first_instance<'a>(document: &'a Document, graph: &GraphReference) -> Option<&'a Instance> {
+    let graphs = document.shown()?.graphs();
+    let file = graphs
+        .iter()
+        .find(|file| file.owner.reference().as_ref() == Some(graph))?;
+    document.computed()?.instances.get(file.path)?.first()
 }
 
 /// Returns the quantity of an input or an outport that reads the source with this name.

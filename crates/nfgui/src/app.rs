@@ -55,9 +55,9 @@ use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand}
 use crate::consent::{Consent, ConsentAnswer};
 use crate::device::{self, Chooser, DeployWanted, Device, NotDone, Present, UpdateStep, Verdict};
 use crate::dialogs::{
-    self, AdditionAnswer, AdditionQuestion, ClientAnswer, ClientDialog, ConflictAnswer, EndAnswer,
-    EndBarrier, LeftAnswer, LossAnswer, LossQuestion, NameAnswer, NameField, RemovalAnswer,
-    RemovalQuestion, SaveFirstAnswer, SavedUse, UnsavedAnswer,
+    self, AdditionAnswer, AdditionQuestion, ClientAnswer, ClientDialog, ConflictAnswer,
+    DraftAnswer, EndAnswer, EndBarrier, LeftAnswer, LossAnswer, LossQuestion, NameAnswer,
+    NameField, RemovalAnswer, RemovalQuestion, SaveFirstAnswer, SavedUse, UnsavedAnswer,
 };
 use crate::dock::{Dock, PanelKind};
 use crate::document::{Access, Document, Question, SaveError, ShownGraph};
@@ -76,7 +76,7 @@ use crate::plotter::{Plotter, Saves};
 use crate::raise::{self, Move, Raise, WindowState};
 use crate::reason::Reason;
 use crate::sight;
-use crate::simulation::SimulationPanel;
+use crate::simulation::{Beginning, SimulationPanel};
 use crate::space::Space;
 use crate::stages::{self, NewStage, Removal, RenamedStage, StageAct, StagePanel};
 use crate::start::{Destination, Start};
@@ -179,6 +179,8 @@ enum Purpose {
     Firmware,
     /// Output directory of the firmware.
     FirmwareBuilds,
+    /// Catalog for the draft of a scenario.
+    NativeCatalog,
     /// Path for the window for updates.
     Update(device::UpdateChoice),
     /// Directory for the entries of a new project.
@@ -235,6 +237,16 @@ enum Dialog {
     Deploy,
     /// Work on a board is in the way of the end of the program.
     End,
+    /// The draft of a scenario is in the way.
+    Draft(DraftEnd),
+}
+
+/// What ends the draft of a scenario.
+enum DraftEnd {
+    Discard,
+    Replace(Beginning),
+    /// The project closes.
+    Project(Next),
 }
 
 /// Edit that waits for the user to confirm which inputs lose their source.
@@ -806,7 +818,43 @@ impl App {
         }
     }
 
+    /// Goes on when no draft of a scenario is in the way, else asks about it.
     fn go_on(&mut self, ctx: &Context, next: Next) {
+        self.end_draft(ctx, DraftEnd::Project(next));
+    }
+
+    /// Ends the draft of a scenario, after a question when it has work of the user.
+    fn end_draft(&mut self, ctx: &Context, end: DraftEnd) {
+        if self.simulation.has_draft_changes() {
+            self.dialog = Some(Dialog::Draft(end));
+        } else {
+            self.finish_draft(ctx, end);
+        }
+    }
+
+    fn finish_draft(&mut self, ctx: &Context, end: DraftEnd) {
+        self.simulation.drop_draft();
+        match end {
+            DraftEnd::Discard => {}
+            DraftEnd::Replace(beginning) => {
+                self.simulation.begin(beginning);
+                self.dock.open(PanelKind::Simulation);
+            }
+            DraftEnd::Project(next) => self.leave(ctx, next),
+        }
+    }
+
+    fn ask_draft(&mut self, ctx: &Context, end: DraftEnd) {
+        let (answer, place) = dialogs::draft(ctx);
+        self.private.push(place);
+        match answer {
+            None => self.dialog = Some(Dialog::Draft(end)),
+            Some(DraftAnswer::Keep) => {}
+            Some(DraftAnswer::Discard) => self.finish_draft(ctx, end),
+        }
+    }
+
+    fn leave(&mut self, ctx: &Context, next: Next) {
         match next {
             Next::Open(opening) => self.open(opening),
             Next::Close => {
@@ -944,9 +992,17 @@ impl App {
                 Purpose::Record(_)
                 | Purpose::OpenRecord
                 | Purpose::Firmware
-                | Purpose::FirmwareBuilds,
+                | Purpose::FirmwareBuilds
+                | Purpose::NativeCatalog,
                 None,
             ) => {}
+            (Purpose::NativeCatalog, Some(directory)) => {
+                if let Some(document) = &self.document
+                    && let Err(error) = self.simulation.choose_catalog(document, &directory)
+                {
+                    self.toasts.error(error);
+                }
+            }
             (Purpose::Record(excerpt), Some(path)) => {
                 self.saves.start(excerpt, path, self.wake.clone());
             }
@@ -1194,9 +1250,30 @@ impl App {
                 self.follow_device(ctx, ended, now);
             }
             Request::Device(act) => self.act_on_device(ctx, act, now),
-            Request::Simulate(path) => {
+            Request::BeginDraft(beginning) => {
+                if self.dialog.is_none() {
+                    self.end_draft(ctx, DraftEnd::Replace(beginning));
+                }
+            }
+            Request::DiscardDraft => {
+                if self.dialog.is_none() {
+                    self.end_draft(ctx, DraftEnd::Discard);
+                }
+            }
+            Request::ChooseNativeCatalog => {
+                // One dialog of the system at a time.
+                if self.choice.is_none() {
+                    let directory = self.document.as_ref().map(Document::directory);
+                    let purpose = DirectoryUse::NativeCatalog;
+                    self.choice = Some(Choice {
+                        purpose: Purpose::NativeCatalog,
+                        answer: self.host.choose_directory(purpose, directory),
+                    });
+                }
+            }
+            Request::Simulate(choice) => {
                 if let Some(document) = &self.document {
-                    let ended = self.simulation.run(document, &path);
+                    let ended = self.simulation.run(document, &choice);
                     self.follow_simulation(ended);
                 }
             }
@@ -1738,6 +1815,7 @@ impl App {
             Some(Dialog::Connect(chooser)) => self.ask_port(ctx, chooser, now),
             Some(Dialog::Checking(wanted)) => self.wait_for_build(ctx, wanted),
             Some(Dialog::Deploy) => self.ask_deployment(ctx),
+            Some(Dialog::Draft(end)) => self.ask_draft(ctx, end),
             Some(Dialog::End) => self.ask_about_end(ctx),
             None if self.has_own_dialog() => self.ask_conflict(ctx, now),
             None => self.ask_consent(ctx, now),

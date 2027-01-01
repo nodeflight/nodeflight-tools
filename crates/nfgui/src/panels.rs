@@ -21,7 +21,7 @@ use eframe::egui::{
     UiBuilder, Vec2, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
-use nf_app::{GraphOwner, Snapshot, StorageChanges};
+use nf_app::{Extent, GraphOwner, Snapshot, StorageChanges};
 use nf_diagram::{CanvasEvent, ItemId, Picture};
 
 use crate::bars::keyed;
@@ -36,7 +36,7 @@ use crate::inspector::{Inspector, Side, VariablePanel, View};
 use crate::pins::{self, PinPanel};
 use crate::plotter::Plotter;
 use crate::problems;
-use crate::simulation::{self, SimulationPanel};
+use crate::simulation::{self, Beginning, SimulationPanel};
 use crate::space::{Space, inside};
 use crate::stages::{self, StagePanel};
 use crate::tabs::{Tab, Tabs, graph_name};
@@ -297,7 +297,16 @@ impl Panels<'_> {
             self.private.push(ui.max_rect().expand(FRAME));
             let has_signals = self.plotter.has_simulation();
             let panel = &mut *self.simulation;
-            return simulation::show(ui, document, panel, has_signals, self.requests);
+            let graph = self.tabs.active().and_then(|tab| {
+                let (file, _) = document.shown()?.graph(tab.graph())?;
+                let graph = match &file.owner {
+                    GraphOwner::Top => None,
+                    owner => Some(owner.reference()?),
+                };
+                let extent = Extent::Whole;
+                Some(Beginning { graph, extent })
+            });
+            return simulation::show(ui, document, panel, has_signals, graph, self.requests);
         }
         if kind == PanelKind::Catalog {
             return parts(ui, document, self.tabs, self.catalog, self.requests);

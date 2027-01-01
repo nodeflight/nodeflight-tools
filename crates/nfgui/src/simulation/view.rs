@@ -23,8 +23,10 @@ use nf_core::diagnostic::Diagnostic;
 use nf_core::model::SourceFile;
 use nf_sim::SimulationError;
 
+use super::draft::Drafting;
+use super::form::{self, error_line};
 use super::run::{Check, Failure, Finished, Results};
-use super::{Activity, Search, SimulationPanel};
+use super::{Activity, Beginning, Choice, Search, SimulationPanel};
 use crate::bars::{counted, keyed};
 use crate::command::{Request, ViewCommand};
 use crate::document::Document;
@@ -33,17 +35,21 @@ use crate::focus::revealing;
 /// Part of the height that the list of the scenarios has at most.
 const LIST: f32 = 0.4;
 
-/// Shows the scenarios of the project and the last result. `has_signals` tells that the plot can
-/// show the last run.
+/// Shows the scenarios of the project, the last result and the draft. `has_signals` tells that the
+/// plot can show the last run, and `graph` is the one on the screen as a whole.
 pub fn show(
     ui: &mut Ui,
     document: &Document,
     panel: &mut SimulationPanel,
     has_signals: bool,
+    graph: Option<Beginning>,
     requests: &mut Vec<Request>,
 ) {
     panel.search(document);
-    keyed(ui, "buttons", |ui| buttons(ui, panel, requests));
+    panel.follow_draft(document);
+    keyed(ui, "buttons", |ui| {
+        buttons(ui, document, panel, graph, requests)
+    });
     if panel.program.is_none() {
         keyed(ui, "program", |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -60,19 +66,66 @@ pub fn show(
         .id_salt("result")
         .auto_shrink(false)
         .show(ui, |ui| {
-            revealing(ui, |ui| result(ui, document, panel, has_signals, requests));
+            revealing(ui, |ui| {
+                keyed(ui, "result", |ui| {
+                    result(ui, document, panel, has_signals, requests);
+                });
+                if panel.chosen == Some(Choice::Draft) {
+                    ui.separator();
+                    keyed(ui, "draft", |ui| draft(ui, document, panel, requests));
+                }
+            });
         });
 }
 
-fn buttons(ui: &mut Ui, panel: &mut SimulationPanel, requests: &mut Vec<Request>) {
-    ui.horizontal(|ui| {
-        let barrier = match (&panel.activity, &panel.program, &panel.chosen) {
-            (Activity::Running(_), ..) => Some("A scenario runs"),
-            (Activity::Leaving(_), ..) => Some("The run of the last project ends"),
-            (_, None, _) => Some("No native firmware chosen in settings"),
-            (_, _, None) => Some("No scenario selected"),
-            (Activity::Idle, Some(_), Some(_)) => None,
-        };
+fn draft(
+    ui: &mut Ui,
+    document: &Document,
+    panel: &mut SimulationPanel,
+    requests: &mut Vec<Request>,
+) {
+    let catalogs = panel.scenarios.catalogs();
+    let chosen = match &mut panel.drafting {
+        Drafting::None => None,
+        Drafting::Catalog(beginning) => {
+            let is_searching = !matches!(panel.search, Search::Done);
+            form::show_catalog(ui, beginning, &catalogs, is_searching, requests)
+        }
+        Drafting::Open(sketch) => {
+            form::show(ui, sketch, document, &catalogs, requests);
+            None
+        }
+    };
+    if let Some(catalog) = chosen {
+        panel.set_catalog(catalog);
+    }
+}
+
+/// Returns why the selected scenario cannot run now.
+fn barrier(document: &Document, panel: &SimulationPanel) -> Option<String> {
+    let text = match (&panel.activity, &panel.program, &panel.chosen) {
+        (Activity::Running(_), ..) => "A scenario runs",
+        (Activity::Leaving(_), ..) => "The run of the last project ends",
+        (_, None, _) => "No native firmware chosen in settings",
+        (_, _, None) => "No scenario selected",
+        (Activity::Idle, Some(_), Some(Choice::File(_))) => return None,
+        (Activity::Idle, Some(_), Some(Choice::Draft)) => match &panel.drafting {
+            Drafting::Open(sketch) => return sketch.barrier(document),
+            Drafting::None | Drafting::Catalog(_) => "The draft has no catalog",
+        },
+    };
+    Some(text.to_owned())
+}
+
+fn buttons(
+    ui: &mut Ui,
+    document: &Document,
+    panel: &mut SimulationPanel,
+    graph: Option<Beginning>,
+    requests: &mut Vec<Request>,
+) {
+    ui.horizontal_wrapped(|ui| {
+        let barrier = barrier(document, panel);
         let run = ui.add_enabled(barrier.is_none(), Button::new("Run"));
         let run = run.on_hover_text("Run the scenario with the project as it is on the screen");
         let run = run.on_disabled_hover_text(barrier.unwrap_or_default());
@@ -89,10 +142,31 @@ fn buttons(ui: &mut Ui, panel: &mut SimulationPanel, requests: &mut Vec<Request>
         if search.clicked() {
             panel.outdate();
         }
+        let new = ui.add_enabled(graph.is_some(), Button::new("New scenario"));
+        let new = new.on_hover_text("Make a scenario of the graph on the screen");
+        let new = new.on_disabled_hover_text("No open graph");
+        if new.clicked() {
+            requests.extend(graph.map(Request::BeginDraft));
+        }
     });
 }
 
 fn list(ui: &mut Ui, panel: &mut SimulationPanel) {
+    let title = match &panel.drafting {
+        Drafting::None => None,
+        Drafting::Catalog(beginning) => Some(beginning.title()),
+        Drafting::Open(sketch) => Some(sketch.title()),
+    };
+    if let Some(title) = title {
+        let is_chosen = panel.chosen == Some(Choice::Draft);
+        let entry = keyed(ui, "draft", |ui| {
+            let text = format!("{title} (not saved)");
+            ui.add(Button::selectable(is_chosen, text).truncate())
+        });
+        if entry.clicked() {
+            panel.chosen = Some(Choice::Draft);
+        }
+    }
     if panel.scenarios.is_empty() {
         ui.weak(match panel.search {
             Search::Done => "No scenarios in the directory of the project",
@@ -120,15 +194,15 @@ fn list(ui: &mut Ui, panel: &mut SimulationPanel) {
     });
 }
 
-fn entries(ui: &mut Ui, scenarios: &[SourceFile], chosen: &mut Option<String>) {
+fn entries(ui: &mut Ui, scenarios: &[SourceFile], chosen: &mut Option<Choice>) {
     for scenario in scenarios {
         let path = &scenario.name;
-        let is_chosen = chosen.as_ref() == Some(path);
+        let is_chosen = matches!(chosen, Some(Choice::File(own)) if own == path);
         let entry = keyed(ui, path, |ui| {
             ui.add(Button::selectable(is_chosen, path).truncate())
         });
         if entry.clicked() {
-            *chosen = Some(path.clone());
+            *chosen = Some(Choice::File(path.clone()));
         }
     }
 }
@@ -148,7 +222,7 @@ fn result(
             } else {
                 "Running"
             };
-            ui.label(format!("{verb} {}", run.subject.file.name));
+            ui.label(format!("{verb} {}", run.subject.name()));
         });
         return;
     }
@@ -156,14 +230,16 @@ fn result(
         ui.weak("No result");
         return;
     };
-    let path = &subject.file.name;
+    let name = subject.name();
     let verdict = match outcome {
+        // Such a run proves nothing.
+        Ok(results) if results.checks.is_empty() => "completed",
         Ok(results) if results.checks.iter().all(|check| check.is_passed) => "passed",
         Ok(_) => "failed",
         Err(Failure::Simulation(SimulationError::Stopped)) => "stopped",
         Err(_) => "error",
     };
-    ui.add(Label::new(RichText::new(format!("{path}: {verdict}")).strong()).wrap());
+    ui.add(Label::new(RichText::new(format!("{name}: {verdict}")).strong()).wrap());
     if panel.is_outdated(document, subject) {
         let text = format!(
             "{} Outdated: the project or the scenario has changed since the run",
@@ -200,7 +276,12 @@ fn completed(ui: &mut Ui, results: &Results) {
     let passed = checks.iter().filter(|check| check.is_passed).count();
     let count = counted(checks.len(), "check");
     let seconds = duration.seconds();
-    ui.weak(format!("{passed} of {count} passed, {seconds} s simulated"));
+    let checked = if checks.is_empty() {
+        "No checks".to_owned()
+    } else {
+        format!("{passed} of {count} passed")
+    };
+    ui.weak(format!("{checked}, {seconds} s simulated"));
     ui.add_space(4.0);
     for check in checks {
         line(ui, check);
@@ -253,11 +334,6 @@ fn failed(ui: &mut Ui, failure: &Failure) {
         }
         _ => {}
     }
-}
-
-fn error_line(ui: &mut Ui, text: &str) {
-    let text = RichText::new(text).color(ui.visuals().error_fg_color);
-    ui.add(Label::new(text).wrap());
 }
 
 /// Shows errors and warnings. Their paths start at the directory of the scenario.

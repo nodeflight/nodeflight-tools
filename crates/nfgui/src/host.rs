@@ -46,6 +46,8 @@ pub enum DirectoryUse {
     Project,
     /// Has the catalog for a new project.
     Catalog,
+    /// Has the catalog of a native firmware for a scenario.
+    NativeCatalog,
     /// Has a firmware build for a board.
     Firmware,
     /// Has the builds of the firmware, each in a directory with the name of its deployment.
@@ -129,6 +131,9 @@ impl Host for System {
             DirectoryUse::Project => ("Directory of the project", true),
             // A new directory has no catalog.
             DirectoryUse::Catalog => ("Directory of the catalog", false),
+            DirectoryUse::NativeCatalog => {
+                ("Directory of the catalog of the native firmware", false)
+            }
             DirectoryUse::Firmware => ("Output directory of firmware build", false),
             DirectoryUse::FirmwareBuilds => ("Directory of firmware builds", false),
             DirectoryUse::Backups => ("Directory for backups", true),

@@ -28,7 +28,7 @@
 mod block;
 mod describe;
 mod device;
-mod dropdown;
+pub(crate) mod dropdown;
 mod entry;
 mod form;
 mod graph;

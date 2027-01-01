@@ -245,6 +245,27 @@ pub fn unsaved(ctx: &Context, project: &str, unsaved: &[String]) -> Option<Unsav
     )
 }
 
+/// Answer to the question about the draft of a scenario.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftAnswer {
+    Discard,
+    Keep,
+}
+
+/// Asks before the draft of a scenario is lost. Returns the answer and the place of the dialog,
+/// which AI clients do not see.
+pub fn draft(ctx: &Context) -> (Option<DraftAnswer>, Rect) {
+    let text = |ui: &mut Ui| {
+        ui.label("The draft in the panel Simulation is in no file. Its curves would be lost.");
+    };
+    let answers = [
+        ("Discard draft", "Lose the draft", DraftAnswer::Discard),
+        ("Keep draft", "Escape", DraftAnswer::Keep),
+    ];
+    let title = "Discard draft of scenario?";
+    ask_at(ctx, title, text, &answers, Some(DraftAnswer::Keep))
+}
+
 /// Asks whether the project is saved before a use of its files.
 pub fn save_first(
     ctx: &Context,

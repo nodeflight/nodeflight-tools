@@ -17,6 +17,8 @@
 //! Panel with the scenarios of the project, which runs one at a time with the native firmware.
 
 mod curves;
+mod draft;
+mod form;
 mod run;
 mod view;
 
@@ -27,15 +29,17 @@ use std::thread;
 
 use nf_app::ScenarioList;
 use nf_core::Shown;
-use nf_core::model::SourceFile;
+use nf_core::model::{ProjectPath, SourceFile};
 use nf_core::netlist::Directory;
 use nf_sim::SimulationError;
 
 use crate::document::Document;
 use crate::host::{FirmwareStart, Wake};
-use run::{Failure, Finished, Run, Subject};
+use draft::{Drafting, Sketch};
+use run::{Failure, Finished, Origin, Run, Subject};
 
 pub use curves::{Curves, Recorded, is_type};
+pub use draft::Beginning;
 pub use view::show;
 
 /// Scenarios of the open project, and the last result of one.
@@ -47,11 +51,20 @@ pub struct SimulationPanel {
     /// Scenarios as of the last search, by path relative to the directory of the project.
     scenarios: ScenarioList,
     search: Search,
-    /// Path of the selected scenario.
-    chosen: Option<String>,
+    /// Selected scenario.
+    chosen: Option<Choice>,
+    drafting: Drafting,
     activity: Activity,
     /// Last run that has ended, unless another one runs.
     last: Option<Finished>,
+}
+
+/// Scenario of the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choice {
+    /// Path relative to the directory of the project.
+    File(String),
+    Draft,
 }
 
 /// End of a run.
@@ -87,6 +100,7 @@ impl SimulationPanel {
             scenarios: ScenarioList::default(),
             search: Search::Due,
             chosen: None,
+            drafting: Drafting::None,
             activity: Activity::Idle,
             last: None,
         }
@@ -103,6 +117,63 @@ impl SimulationPanel {
     /// Searches again when the panel shows the list for the next time.
     pub fn outdate(&mut self) {
         self.search = Search::Due;
+        if let Drafting::Open(sketch) = &mut self.drafting {
+            sketch.outdate();
+        }
+    }
+
+    /// Begins a draft in place of the present one.
+    pub fn begin(&mut self, beginning: Beginning) {
+        self.drafting = Drafting::Catalog(beginning);
+        self.chosen = Some(Choice::Draft);
+    }
+
+    /// Returns whether the end of the draft loses work of the user.
+    pub fn has_draft_changes(&self) -> bool {
+        matches!(&self.drafting, Drafting::Open(sketch) if sketch.has_changes())
+    }
+
+    pub fn drop_draft(&mut self) {
+        self.drafting = Drafting::None;
+        self.chosen = self.chosen.take().filter(|chosen| *chosen != Choice::Draft);
+    }
+
+    /// Takes the directory of a catalog for the draft. Fails for one without a path from the
+    /// project.
+    pub fn choose_catalog(&mut self, document: &Document, directory: &Path) -> Result<(), String> {
+        let storage = Directory(document.directory().to_owned());
+        let path = directory.to_str();
+        let path = path.and_then(|path| document.scenarios().path_to(&storage, path));
+        let path = path.ok_or("[path error]: Cannot name catalog in scenario")?;
+        self.set_catalog(path);
+        Ok(())
+    }
+
+    fn set_catalog(&mut self, catalog: ProjectPath) {
+        self.drafting = match std::mem::replace(&mut self.drafting, Drafting::None) {
+            Drafting::None => Drafting::None,
+            Drafting::Catalog(beginning) => {
+                Drafting::Open(Box::new(Sketch::new(beginning, catalog)))
+            }
+            Drafting::Open(mut sketch) => {
+                sketch.draft.catalog = catalog;
+                Drafting::Open(sketch)
+            }
+        };
+    }
+
+    /// Takes the only catalog of the scenarios for a draft without one, and looks at the project
+    /// for the draft.
+    fn follow_draft(&mut self, document: &Document) {
+        if matches!(self.drafting, Drafting::Catalog(_))
+            && matches!(self.search, Search::Done)
+            && let [catalog] = &self.scenarios.catalogs()[..]
+        {
+            self.set_catalog(catalog.clone());
+        }
+        if let Drafting::Open(sketch) = &mut self.drafting {
+            sketch.follow(document, &self.wake);
+        }
     }
 
     /// Ends the run and forgets everything about the project.
@@ -115,6 +186,7 @@ impl SimulationPanel {
         self.scenarios = ScenarioList::default();
         self.search = Search::Due;
         self.chosen = None;
+        self.drafting = Drafting::None;
         self.last = None;
     }
 
@@ -173,17 +245,43 @@ impl SimulationPanel {
 
     /// Runs a scenario with the present texts of the project, unless another one runs. Returns
     /// the end of a run that does not start.
-    pub fn run(&mut self, document: &Document, path: &str) -> Option<Ended> {
-        let (Activity::Idle, Some(program)) = (&self.activity, &self.program) else {
+    pub fn run(&mut self, document: &Document, choice: &Choice) -> Option<Ended> {
+        if !matches!(self.activity, Activity::Idle) || self.program.is_none() {
             return None;
-        };
+        }
+        match choice {
+            Choice::File(path) => self.run_file(document, path),
+            Choice::Draft => {
+                let Drafting::Open(sketch) = &self.drafting else {
+                    return None;
+                };
+                // The text of a field can have come with the click.
+                if sketch.barrier(document).is_some() {
+                    return None;
+                }
+                let subject = Subject {
+                    origin: Origin::Draft(sketch.title()),
+                    file: sketch.file(document)?,
+                    version: document.version(),
+                };
+                self.start(document, subject);
+                None
+            }
+        }
+    }
+
+    fn run_file(&mut self, document: &Document, path: &str) -> Option<Ended> {
         let scenarios = document.scenarios();
         let version = scenarios.version();
         let read = fs::read(document.directory().join(path));
         let bytes = read.as_ref().map_or_else(|_| Vec::new(), Clone::clone);
         let name = path.to_owned();
         let file = SourceFile { name, bytes };
-        let subject = Subject { file, version };
+        let subject = Subject {
+            origin: Origin::File,
+            file,
+            version,
+        };
         if let Err(error) = read {
             let error = format!("[io error]: Cannot read {}: {error}", Shown(path));
             let outcome = Err(Failure::Simulation(SimulationError::Other(error)));
@@ -191,23 +289,29 @@ impl SimulationPanel {
             return Some(Ended::Failed);
         }
         // The list has the text that runs. A search that is under way can have read an older one.
-        let mut listed = self.scenarios.iter_mut();
-        if let Some(listed) = listed.find(|listed| listed.name == path) {
+        for listed in self.scenarios.iter_mut().filter(|own| own.name == path) {
             listed.bytes.clone_from(&subject.file.bytes);
         }
         if matches!(self.search, Search::Running(_)) {
             self.search = Search::Due;
         }
+        self.start(document, subject);
+        None
+    }
+
+    fn start(&mut self, document: &Document, subject: Subject) {
+        let Some(program) = &self.program else {
+            return;
+        };
         self.last = None;
         self.activity = Activity::Running(Run::start(
             subject,
-            scenarios,
+            document.scenarios(),
             document.directory().to_owned(),
             program.clone(),
             self.start.clone(),
             self.wake.clone(),
         ));
-        None
     }
 
     /// Begins a search that is due.
@@ -229,12 +333,23 @@ impl SimulationPanel {
 
     /// Returns whether the project or the scenario is another one since a run.
     fn is_outdated(&self, document: &Document, subject: &Subject) -> bool {
-        let mut listed = self.scenarios.iter();
-        let listed = listed.find(|listed| listed.name == subject.file.name);
-        let is_same_file = match listed {
-            Some(listed) => listed.bytes == subject.file.bytes,
-            None => !matches!(self.search, Search::Done),
-        };
-        subject.version != document.version() || !is_same_file
+        if subject.version != document.version() {
+            return true;
+        }
+        match &subject.origin {
+            Origin::File => {
+                let mut listed = self.scenarios.iter();
+                match listed.find(|listed| listed.name == subject.file.name) {
+                    Some(listed) => listed.bytes != subject.file.bytes,
+                    None => matches!(self.search, Search::Done),
+                }
+            }
+            Origin::Draft(_) => {
+                let Drafting::Open(sketch) = &self.drafting else {
+                    return true;
+                };
+                sketch.file(document).as_ref() != Some(&subject.file)
+            }
+        }
     }
 }

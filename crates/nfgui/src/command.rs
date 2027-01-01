@@ -30,6 +30,7 @@ use crate::catalog::CatalogView;
 use crate::device::{self, DeployWanted, JobKind};
 use crate::dock::PanelKind;
 use crate::focus::Step;
+use crate::simulation;
 use crate::stages::StageAct;
 use crate::tabs::TabId;
 
@@ -195,7 +196,12 @@ pub enum Request {
     /// Acts on the files or the log of the device.
     Device(device::Act),
     /// Runs the scenario at a path relative to the directory of the project.
-    Simulate(String),
+    Simulate(simulation::Choice),
+    /// Begins the draft of a scenario, after a question about the present one.
+    BeginDraft(simulation::Beginning),
+    DiscardDraft,
+    /// Shows the dialog of the system for the catalog of the draft.
+    ChooseNativeCatalog,
     /// Ends the run of the scenario.
     StopSimulation,
     /// Shows the signals of the last run in the panel Plot.

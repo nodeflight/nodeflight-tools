@@ -1807,6 +1807,7 @@ project does not name the program.
 | `Run` | Runs the selected scenario. One runs at a time |
 | `Stop` | Ends the run and the firmware |
 | `Search again` | Reads the list again. The editor also does so when its window gets the focus |
+| `New scenario` | Begins a [draft](#draft-of-a-scenario) for the graph on the screen |
 
 - The list has the scenarios in the directory of the project file and below it that name the
   project. The group `Not in Git` below them has those in directories that a `.gitignore` names,
@@ -1827,6 +1828,7 @@ A run ends with one of these results behind the path of the scenario:
 | Result | Content |
 | - | - |
 | `passed`, `failed` | Each check with its limit, and the values that decide it with their times, as in the [report](nfsim.md) of `nfsim`. Warnings follow |
+| `completed` | `No checks`: the scenario has none, so the run proves nothing. `Show in plot` shows its signals |
 | `error` | The errors of the files, with paths relative to the directory of the scenario, or the reason why the firmware has no results. `Log of the firmware` has its lines |
 | `stopped` | `Stop` has ended the run |
 
@@ -1841,8 +1843,38 @@ signals of the run. They stay with the result until the next run ends or the pro
 `[identity error]: Expected build ID ...` appears when the firmware is of another build than the
 catalog of the scenario.
 
+### Draft of a scenario
+
+`New scenario` begins a draft for the graph of the active tab, whose form stands below the
+results. `Run` runs the draft over the project as it is on the screen. The draft is in no file
+and ends with the project. It is no step of the undo history.
+
+| Part | Content |
+| - | - |
+| `Catalog` | Catalog of the native firmware, which a scenario has to name. The list has those of the scenarios of the project, and the only one is chosen at first. `Choose catalog...` takes another directory |
+| `Duration` | Simulated time |
+| `Inputs` | Each signal that comes from outside of the running blocks, with its curve: `constant`, `step`, `ramp`, `sine` or `switch`. Values have the units of the project. `Set others to 0` gives the constant 0 or `false` to each input without a curve |
+| `Schedules` | Rate, and for a schedule port the priority, of each schedule that no running block drives. The rate of the project stands there where it is known |
+| `Recorded signals` | Signals of the run. At first, they are the outports of the graph and the signals that go to blocks for a record or to blocks that are left out |
+
+- Blocks whose module the native firmware lacks, such as the driver of a sensor, are left out. The
+  panel names them, and their outputs are inputs of the draft.
+- `Run` is dimmed while something is missing. Its tooltip names the first missing part, such as an
+  input without a curve.
+- A signal of the type `int`, `arming`, `heartbeat` or a vector has no curve. A draft in which
+  one is an input cannot run.
+- A field takes its text with `Enter` or when the keyboard leaves it, and `Escape` drops the text. A
+  text that is no value stays in the field in red, with the reason in its tooltip.
+- The curves stay when the project changes. A curve whose input is gone is marked
+  `curve without input`, and plays no part.
+- A question comes before a draft with changes is lost by `Discard`, by another draft or with the
+  project.
+
+A draft has no checks. To add one, write a [`check`](formats/nfscen.md#limits) into the file of a
+scenario.
+
 An [AI client](#ai-client) can neither run a scenario nor open the panel, and does not learn the
-path of the firmware. The panel is covered in a [picture](#picture-for-a-client).
+path of the firmware or a draft. The panel is covered in a [picture](#picture-for-a-client).
 
 ## AI client
 
