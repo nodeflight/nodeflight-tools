@@ -214,3 +214,75 @@ fn an_answer_is_input_of_edit() {
         Some(&0.5.into())
     );
 }
+
+/// Commands of the samples in `docs/queries.md`, in their order, with their project.
+const SAMPLES: [(&str, &[&str]); 10] = [
+    ("bench-lib", &["project"]),
+    ("bench-lib", &["graph", "lib/nf-wave/lowpass1.nfgraph"]),
+    ("bench", &["block", "system.nfgraph", "lp"]),
+    ("bench-lib", &["params"]),
+    ("bench-lib", &["peripherals"]),
+    ("bench-lib", &["catalog"]),
+    ("bench-lib", &["module", "print_f"]),
+    ("bench-lib", &["chip", "spi1"]),
+    ("bench-lib", &["chip"]),
+    ("bench", &["diagnostics"]),
+];
+
+/// Fields whose texts differ: short descriptions, and the build of the fixtures.
+const FREE: [&str; 3] = ["doc", "commit", "build-id"];
+
+/// Collects what a sample has and the answer does not. A sample can leave out fields and
+/// items of lists.
+fn compare_sample(sample: &Value, answer: &Value, path: &str, found: &mut Vec<String>) {
+    match (sample, answer) {
+        (Value::Object(sample), Value::Object(answer)) => {
+            for (key, value) in sample {
+                let path = format!("{path}/{key}");
+                match answer.get(key) {
+                    Some(Value::String(_)) if FREE.contains(&key.as_str()) && value.is_string() => {
+                    }
+                    Some(answer) => compare_sample(value, answer, &path, found),
+                    None => found.push(format!("{path}: no such field")),
+                }
+            }
+        }
+        (Value::Array(sample), Value::Array(answer)) if sample.iter().any(Value::is_object) => {
+            for (index, item) in sample.iter().enumerate() {
+                // The closest item tells the most.
+                let differences = answer.iter().map(|other| {
+                    let mut found = Vec::new();
+                    compare_sample(item, other, &format!("{path}/{index}"), &mut found);
+                    found
+                });
+                match differences.min_by_key(Vec::len) {
+                    Some(closest) => found.extend(closest),
+                    None => found.push(format!("{path}: empty list")),
+                }
+            }
+        }
+        _ if sample == answer => {}
+        _ => found.push(format!("{path}: {sample}, answer {answer}")),
+    }
+}
+
+#[test]
+fn the_documented_samples_are_parts_of_real_answers() {
+    let document = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/queries.md");
+    let document = fs::read_to_string(document).expect("document is readable");
+    let samples = document.split("```json\n").skip(1);
+    let samples = samples.map(|rest| rest.split("```").next().unwrap_or_default());
+    let samples: Vec<Value> = samples
+        .map(|text| serde_json::from_str(text).expect("sample is JSON"))
+        .collect();
+    assert_eq!(samples.len(), SAMPLES.len());
+    let mut found = Vec::new();
+    for (sample, (example, query)) in samples.iter().zip(SAMPLES) {
+        let root = project(&format!("query-samples-{example}"), example);
+        let file = root.join(format!("{example}.nfproj"));
+        let (_, answer, error) = run(&[&["query", text(&file)], query].concat(), "");
+        let answer = serde_json::from_str(&answer).expect(&error);
+        compare_sample(sample, &answer, &query.join(" "), &mut found);
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}

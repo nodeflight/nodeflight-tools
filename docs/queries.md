@@ -34,6 +34,8 @@ them to AI clients.
   command.
 - A field that is left out in what a file stores is not in the file: its default
   applies.
+- The samples leave out items of lists and some fields, and have shorter descriptions than
+  the projects.
 - A field that is left out elsewhere is not known, or is an empty list, an empty
   map or `false`. The lists `param` of `params`, `peripheral`, `board`,
   `computed` and `diagnostic` tell the two apart: an empty one is `[]`.
@@ -184,7 +186,7 @@ Without `place`, a block of the project cannot be resolved: `delay` and
 ```json
 {"param": [
   {"name": "gen/amp", "type": "float", "quantity": "1", "default": 1.0, "min": -100.0, "max": 100.0, "doc": "Amplitude.",
-   "value": 2.0, "in": "variables.nfvars"},
+   "value": 1.0, "in": "variables.nfvars"},
   {"name": "gen/offset", "type": "float", "quantity": "1", "default": 0.0, "value": 0.0}]}
 ```
 
@@ -206,14 +208,14 @@ Without `place`, a block of the project cannot be resolved: `delay` and
 ```json
 {"in": "bench.nfhw",
  "peripheral": [{"name": "bench_tim", "instance": "tim4_ch1", "type": "pwm", "block": ["fast_src"]}],
- "board": [{"name": "led", "instance": "gpio_b00", "type": "gpio"}],
- "computed": {"resource": [{"name": "pin_d02", "peripheral": "sdcard_cs", "slot": "pin"}]}}
+ "board": [],
+ "computed": {"resource": [{"name": "pin_d14", "peripheral": "sdcard_cs", "slot": "pin"}]}}
 ```
 
 - `peripheral` has the fields of `add_peripheral`, with `slot` where the file
   assigns resources.
-- `board` has the peripherals that the board sets up, without those that the
-  hardware file replaces.
+- `board` has the peripherals that the board sets up, each with `name`, `instance` and
+  `type`, without those that the hardware file replaces.
 - `type` is the type that an argument of a module accepts. `block` lists the
   blocks of the top graph that use the peripheral, among those with a known
   module.
@@ -247,7 +249,7 @@ of their powers. `instance` lists the names for `add_peripheral`.
 {"name": "print_f", "doc": "Logs a float link on every n-th run of a schedule.",
  "arg": [
    {"name": "schedule", "kind": "scheduler", "dir": "in", "doc": "Schedule that runs the block."},
-   {"name": "in", "kind": "link", "type": "float", "quantity": "x", "doc": "Value to log."},
+   {"name": "in", "kind": "link", "type": "float", "quantity": "x", "downsample": true, "doc": "Value to log."},
    {"name": "every", "kind": "const", "type": "int", "quantity": "1", "min": 1, "doc": "Runs per line."}]}
 ```
 
